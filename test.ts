@@ -162,10 +162,8 @@ function registerOne(f: ReturnType<typeof fakeDeps>, runId = "r1", nonce = "n1")
 	f.sentinels.set("r1", mkSentinel("r1", "n1"));
 	const p = c.onWatchEvent("r1");
 	await new Promise((r) => setImmediate(r)); await new Promise((r) => setImmediate(r));
-	check("first send failure keeps run delivering", f.reg.get("r1")?.state === "delivering");
-	f.fireTimers(); // retry timer
+	check("send failure -> undelivered, no retry (exactly once)", f.reg.get("r1")?.state === "undelivered" && attempts === 1);
 	await p;
-	check("retry succeeds and consumes", attempts === 2 && f.reg.get("r1")?.state === "consumed");
 }
 {
 	const f = fakeDeps(); registerOne(f);
@@ -176,7 +174,7 @@ function registerOne(f: ReturnType<typeof fakeDeps>, runId = "r1", nonce = "n1")
 	await new Promise((r) => setImmediate(r)); await new Promise((r) => setImmediate(r));
 	f.fireTimers();
 	await p;
-	check("double send failure -> undelivered with error", f.reg.get("r1")?.state === "undelivered" && f.reg.outcome("r1")?.error === "always boom");
+	check("send failure -> undelivered with error", f.reg.get("r1")?.state === "undelivered" && f.reg.outcome("r1")?.error === "always boom");
 }
 {
 	const f = fakeDeps(); registerOne(f);

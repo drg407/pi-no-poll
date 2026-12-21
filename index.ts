@@ -189,6 +189,7 @@ export function createJudgeNotify(pi: ExtensionAPI, deps: Partial<LaunchDeps> = 
 
 	pi.registerTool({
 		name: "judge_run_start",
+		annotations: { destructiveHint: true, readOnlyHint: false, openWorldHint: true },
 		label: "Start supervised judge run",
 		description: "Preset launcher: run an agy or codex judge on a prompt file through pi-no-poll-supervise.ts. Returns immediately; notifies via sentinel when it finishes. Do not poll. For non-judge commands use run_start.",
 		parameters: Type.Object({
@@ -213,6 +214,7 @@ export function createJudgeNotify(pi: ExtensionAPI, deps: Partial<LaunchDeps> = 
 
 	pi.registerTool({
 		name: "run_start",
+		annotations: { destructiveHint: true, readOnlyHint: false, openWorldHint: true },
 		label: "Start supervised run",
 		description: "Run any external command through pi-no-poll-supervise.ts. argv is passed as data (execve, no shell); the run notifies via sentinel when it finishes. Do not poll.",
 		parameters: Type.Object({

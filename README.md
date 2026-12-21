@@ -72,3 +72,11 @@ Live acceptance evidence is in `VERIFIED.md`.
 ## License
 
 MITNC-1.0 — see `LICENSE`.
+
+## Permissions
+
+`run_start`, `shell_start`, and `judge_run_start` execute arbitrary commands
+with the host's permissions, exactly like `bash`. They carry
+`destructiveHint` / `openWorldHint` annotations, but permission gates that
+key on the tool name `bash` will not see them — a gate that needs to cover
+non-blocking execution must match these tool names too.

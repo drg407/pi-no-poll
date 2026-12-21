@@ -262,26 +262,20 @@ export class Coordinator {
 	}
 
 	// Deliver a terminal message for a run already claimed (state === delivering).
-	// On send failure: one retry after 1s, still delivering; then undelivered.
+	// Exactly ONE attempt per claim: pi.sendMessage enqueue semantics are
+	// unverified, so a rejection may follow an already-enqueued message and a
+	// retry would wake the agent twice. On failure the run is marked
+	// undelivered (outcome retained, discoverable via run_status).
 	async #deliver(runId: string, msg: string, outcome: { reason: "completed" | "timeout"; exitCode: number }): Promise<void> {
-		const attempt = async (isRetry: boolean): Promise<void> => {
-			if (this.#shutdown) return;
-			try {
-				await this.#deps.send(msg);
-				this.#deps.registry.markConsumed(runId, outcome);
-				try { await this.#deps.unlink(runId); } catch { /* orphaned file cleaned at shutdown */ }
-			} catch (err) {
-				if (!isRetry) {
-					await new Promise<void>((resolve) => {
-						this.#deps.setTimer(() => { void attempt(true).then(resolve, resolve); }, 1000);
-					});
-				} else {
-					this.#deps.registry.markUndelivered(runId, { error: err instanceof Error ? err.message : String(err), reason: outcome.reason, exitCode: outcome.exitCode, at: this.#deps.now() });
-					try { await this.#deps.unlink(runId); } catch { /* best effort */ }
-				}
-			}
-		};
-		await attempt(false);
+		if (this.#shutdown) return;
+		try {
+			await this.#deps.send(msg);
+			this.#deps.registry.markConsumed(runId, outcome);
+			try { await this.#deps.unlink(runId); } catch { /* orphaned file cleaned at shutdown */ }
+		} catch (err) {
+			this.#deps.registry.markUndelivered(runId, { error: err instanceof Error ? err.message : String(err), reason: outcome.reason, exitCode: outcome.exitCode, at: this.#deps.now() });
+			try { await this.#deps.unlink(runId); } catch { /* best effort */ }
+		}
 	}
 
 	async onWatchEvent(runId: string): Promise<void> {
