@@ -1,4 +1,4 @@
-# VERIFIED — judge-notify
+# VERIFIED — pi-no-poll
 
 Date: 2026-12-20. Model: llamacpp/basalt-glimmer (session driver).
 

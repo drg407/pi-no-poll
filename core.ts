@@ -1,4 +1,4 @@
-// judge-notify core: pure logic, no I/O, no pi imports.
+// pi-no-poll core: pure logic, no I/O, no pi imports.
 
 export interface ParsedSentinel {
 	run_id: string;

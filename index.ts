@@ -1,4 +1,4 @@
-// judge-notify — event-driven completion for external CLI judges (agy, codex).
+// pi-no-poll — event-driven completion for external CLI judges (agy, codex).
 // A watcher on a private sentinel directory injects a fixed-template message
 // when a supervised judge run publishes its sentinel. Sentinel content is
 // never injected as a prompt; judge output is read (and validated) by the
@@ -8,12 +8,13 @@ import * as os from "node:os";
 import * as path from "node:path";
 import * as crypto from "node:crypto";
 import { spawn, type ChildProcess } from "node:child_process";
+import { fileURLToPath } from "node:url";
 import { Type } from "typebox";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { Registry, Coordinator, isValidTimeoutMs, type FailureClassification } from "./core.ts";
 
 const GRACE_MS = 30_000;
-const SUPERVISOR_DEFAULT = path.join(os.homedir(), ".pi", "agent", "scripts", "judge-supervise.py");
+const SUPERVISOR_DEFAULT = path.join(path.dirname(fileURLToPath(import.meta.url)), "scripts", "pi-no-poll-supervise.py");
 
 export interface LaunchDeps {
 	supervisorPath: string;
@@ -93,7 +94,7 @@ export function createJudgeNotify(pi: ExtensionAPI, deps: Partial<LaunchDeps> = 
 	pi.on("session_start", async () => {
 		registry = new Registry();
 		children.clear();
-		rootDir = await fs.promises.mkdtemp(path.join(os.tmpdir(), "pi-judge-notify-"));
+		rootDir = await fs.promises.mkdtemp(path.join(os.tmpdir(), "pi-no-poll-"));
 		sentinelDir = path.join(rootDir, "sentinels");
 		outputsDir = path.join(rootDir, "outputs");
 		await fs.promises.mkdir(sentinelDir, { recursive: true, mode: 0o700 });
@@ -102,7 +103,7 @@ export function createJudgeNotify(pi: ExtensionAPI, deps: Partial<LaunchDeps> = 
 			registry,
 			openSentinel,
 			send: async (msg) => {
-				await pi.sendMessage({ customType: "judge-notify", content: msg, display: true }, { triggerTurn: true });
+				await pi.sendMessage({ customType: "pi-no-poll", content: msg, display: true }, { triggerTurn: true });
 			},
 			unlink: async (runId) => {
 				await fs.promises.unlink(path.join(sentinelDir, `${runId}.done.json`)).catch(() => {});
@@ -142,7 +143,7 @@ export function createJudgeNotify(pi: ExtensionAPI, deps: Partial<LaunchDeps> = 
 	pi.registerTool({
 		name: "judge_run_start",
 		label: "Start supervised judge run",
-		description: "Launch an agy or codex judge through judge-supervise.py. Returns immediately; the run notifies via a sentinel when it finishes. Do not poll.",
+		description: "Launch an agy or codex judge through pi-no-poll-supervise.py. Returns immediately; the run notifies via a sentinel when it finishes. Do not poll.",
 		parameters: Type.Object({
 			judge: Type.Union([Type.Literal("agy"), Type.Literal("codex")]),
 			promptFile: Type.String({ description: "Absolute path to a regular file containing the judge prompt" }),
@@ -154,7 +155,7 @@ export function createJudgeNotify(pi: ExtensionAPI, deps: Partial<LaunchDeps> = 
 				return { content: [{ type: "text", text: `invalid timeoutMs: ${timeoutMs} (must be 1..86400000 ms)` }], details: { ok: false } };
 			}
 			if (!coordinator) {
-				return { content: [{ type: "text", text: "judge-notify not started (no session_start)" }], details: { ok: false } };
+				return { content: [{ type: "text", text: "pi-no-poll not started (no session_start)" }], details: { ok: false } };
 			}
 			const runId = `run-${crypto.randomBytes(4).toString("hex")}`;
 			const nonce = crypto.randomBytes(12).toString("hex");

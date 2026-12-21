@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
-"""Self-test for judge-supervise.py. Run: python3 judge-supervise.selftest.py
+"""Self-test for pi-no-poll-supervise.py. Run: python3 pi-no-poll-supervise.selftest.py
 Exits non-zero on any failure. Stub judges are written to a temp dir."""
 import json, os, signal, subprocess, sys, tempfile, time
 from pathlib import Path
 
-SUP = str(Path(__file__).with_name("judge-supervise.py"))
+SUP = str(Path(__file__).with_name("pi-no-poll-supervise.py"))
 FAILURES = []
 
 def check(name, cond, detail=""):

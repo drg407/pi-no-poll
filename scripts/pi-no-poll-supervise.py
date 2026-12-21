@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""judge-supervise.py — run a judge CLI, freeze its output, publish a sentinel.
+"""pi-no-poll-supervise.py — run a judge CLI, freeze its output, publish a sentinel.
 
 The sentinel promises DIRECT-CHILD completion only, not output stability: output
 is captured through a pipe into a private spool whose writable descriptor is
@@ -25,7 +25,7 @@ import sys
 
 
 def fail(msg):
-    print(f"judge-supervise: {msg}", file=sys.stderr)
+    print(f"pi-no-poll-supervise: {msg}", file=sys.stderr)
     return 2
 
 
@@ -50,7 +50,7 @@ def publish_atomic(final_path, write_fn):
             os.unlink(tmp)
         except OSError:
             pass
-        print(f"judge-supervise: publish failed: {e}", file=sys.stderr)
+        print(f"pi-no-poll-supervise: publish failed: {e}", file=sys.stderr)
         return False
 
 

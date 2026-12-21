@@ -33,10 +33,10 @@ await fs.promises.chmod(stub, 0o755);
 const promptFile = path.join(tmp, "prompt.txt");
 await fs.promises.writeFile(promptFile, "review this please");
 
-const beforeTmp = new Set(fs.readdirSync(os.tmpdir()).filter((n) => n.startsWith("pi-judge-notify-")));
+const beforeTmp = new Set(fs.readdirSync(os.tmpdir()).filter((n) => n.startsWith("pi-no-poll-")));
 const fake = makeFakePi();
 createJudgeNotify(fake.pi, {
-	supervisorPath: path.join(path.dirname(fileURLToPath(import.meta.url)), "scripts", "judge-supervise.py"),
+	supervisorPath: path.join(path.dirname(fileURLToPath(import.meta.url)), "scripts", "pi-no-poll-supervise.py"),
 	buildJudgeArgv: () => [stub],
 });
 for (const fn of fake.handlers.get("session_start") ?? []) await fn({}, {});
@@ -73,7 +73,7 @@ await fs.promises.writeFile(slowStub, "#!/bin/sh\nsleep 30\nexit 0\n");
 await fs.promises.chmod(slowStub, 0o755);
 const slowFake = makeFakePi();
 createJudgeNotify(slowFake.pi, {
-	supervisorPath: path.join(path.dirname(fileURLToPath(import.meta.url)), "scripts", "judge-supervise.py"),
+	supervisorPath: path.join(path.dirname(fileURLToPath(import.meta.url)), "scripts", "pi-no-poll-supervise.py"),
 	buildJudgeArgv: () => [slowStub],
 });
 for (const fn of slowFake.handlers.get("session_start") ?? []) await fn({}, {});
@@ -83,11 +83,11 @@ const slowId = slowRes.details.runId as string;
 for (const fn of slowFake.handlers.get("session_shutdown") ?? []) await fn({}, {});
 await sleep(300);
 const { execSync } = await import("node:child_process");
-const stillAlive = (() => { try { execSync(`pgrep -f "judge-supervise.py.*--run-id ${slowId}"`); return true; } catch { return false; } })();
+const stillAlive = (() => { try { execSync(`pgrep -f "pi-no-poll-supervise.py.*--run-id ${slowId}"`); return true; } catch { return false; } })();
 check("shutdown kills active supervisor", !stillAlive, `supervisor for ${slowId} still running`);
 
 for (const fn of fake.handlers.get("session_shutdown") ?? []) await fn({}, {});
-check("shutdown removes its sentinel root", fs.readdirSync(os.tmpdir()).filter((n) => n.startsWith("pi-judge-notify-")).every((n) => beforeTmp.has(n)));
+check("shutdown removes its sentinel root", fs.readdirSync(os.tmpdir()).filter((n) => n.startsWith("pi-no-poll-")).every((n) => beforeTmp.has(n)));
 
 await fs.promises.rm(tmp, { recursive: true, force: true });
 console.log(`\n${pass} passed, ${fail} failed`);

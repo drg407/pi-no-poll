@@ -1,4 +1,4 @@
-// judge-notify unit tests. Run: node --experimental-strip-types test.ts
+// pi-no-poll unit tests. Run: node --experimental-strip-types test.ts
 // Slice 1: parseSentinel. Test literals are independent of implementation constants.
 import * as core from "./core.ts";
 
@@ -63,9 +63,9 @@ check("exactly 512 bytes accepted", (() => {
 
 // --- Slice 2: buildNotification (fixed template, no caller/sentinel text leaks in)
 {
-	const msg = core.buildNotification({ runId: "run-7f3a", outputPath: "/tmp/pi-judge-notify-abc/outputs/run-7f3a.out", reason: "completed", exitCode: 0 });
+	const msg = core.buildNotification({ runId: "run-7f3a", outputPath: "/tmp/pi-pi-no-poll-abc/outputs/run-7f3a.out", reason: "completed", exitCode: 0 });
 	check("notification includes run_id", msg.includes("run-7f3a"));
-	check("notification includes output path", msg.includes("/tmp/pi-judge-notify-abc/outputs/run-7f3a.out"));
+	check("notification includes output path", msg.includes("/tmp/pi-pi-no-poll-abc/outputs/run-7f3a.out"));
 	check("notification states completed", msg.includes("completed"));
 	const hostile = core.buildNotification({ runId: "run-7f3a", outputPath: "/tmp/x.out", reason: "timeout", exitCode: 124 });
 	check("timeout notification states timeout", hostile.includes("timeout"));

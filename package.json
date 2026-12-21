@@ -1,13 +1,13 @@
 {
-  "name": "pi-judge-notify",
+  "name": "pi-no-poll",
   "version": "0.1.0",
-  "description": "pi extension: event-driven completion for external CLI judges (agy, codex) via a hardened file-trigger sentinel",
+  "description": "pi extension: event-driven completion for external CLI judges (agy, codex) via a hardened file-trigger sentinel \u2014 no polling",
   "type": "module",
   "scripts": {
     "test": "node --experimental-strip-types test.ts",
     "test:integration": "node --experimental-strip-types test-integration.ts",
     "typecheck": "tsc --noEmit",
-    "test:supervisor": "python3 scripts/judge-supervise.selftest.py"
+    "test:supervisor": "python3 scripts/pi-no-poll-supervise.selftest.py"
   },
   "devDependencies": {
     "typescript": "7.1.2"
