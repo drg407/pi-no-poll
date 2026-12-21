@@ -1,0 +1,23 @@
+{
+  "name": "pi-judge-notify",
+  "version": "0.1.0",
+  "description": "pi extension: event-driven completion for external CLI judges (agy, codex) via a hardened file-trigger sentinel",
+  "type": "module",
+  "scripts": {
+    "test": "node --experimental-strip-types test.ts",
+    "test:integration": "node --experimental-strip-types test-integration.ts",
+    "typecheck": "tsc --noEmit",
+    "test:supervisor": "python3 scripts/judge-supervise.selftest.py"
+  },
+  "devDependencies": {
+    "typescript": "7.1.2"
+  },
+  "peerDependencies": {
+    "@earendil-works/pi-coding-agent": ">=1.5.0"
+  },
+  "pi": {
+    "extensions": [
+      "./index.ts"
+    ]
+  }
+}
