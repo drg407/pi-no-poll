@@ -55,10 +55,10 @@ check("notification is templated with run_id", fake.messages[0]?.includes(runId)
 check("notification does not echo sentinel content", !fake.messages[0]?.includes("nonce") && !fake.messages[0]?.includes("FINAL:"));
 check("output path in notification exists", fake.messages.length === 1 && fs.existsSync((fake.messages[0].match(/Inspect and validate (\S+)/)?.[1] ?? "").replace(/\.$/, "")), fake.messages[0] ?? "<none>");
 
-const statusTool = fake.tools.get("judge_run_status");
+const statusTool = fake.tools.get("run_status");
 const statusRes = await statusTool.execute("call-2", {}, undefined, undefined, {});
 const runs = JSON.parse(statusRes.content[0].text);
-check("judge_run_status retains outcome for terminal run", runs[runId]?.state === "consumed" && runs[runId]?.outcome?.reason === "completed", JSON.stringify(runs));
+check("run_status retains outcome for terminal run", runs[runId]?.state === "consumed" && runs[runId]?.outcome?.reason === "completed", JSON.stringify(runs));
 
 // prompt-file validation: symlink rejected, no launch
 const link = path.join(tmp, "prompt-link.txt");
@@ -66,6 +66,24 @@ await fs.promises.symlink(promptFile, link);
 const badRes = await tool.execute("call-3", { judge: "codex", promptFile: link, timeoutMs: 20000 }, undefined, undefined, {});
 check("symlink promptFile rejected", badRes.details?.ok === false, JSON.stringify(badRes.details));
 check("no extra notification after rejected launch", fake.messages.length === 1);
+
+// generic run_start: raw argv through the supervisor, no prompt file
+{
+	const fake = makeFakePi();
+	createJudgeNotify(fake.pi, { supervisorPath: path.join(path.dirname(fileURLToPath(import.meta.url)), "scripts", "pi-no-poll-supervise.py") });
+	for (const fn of fake.handlers.get("session_start") ?? []) await fn({}, {});
+	const res = await fake.tools.get("run_start").execute("g-1", { argv: [stub], timeoutMs: 30000 }, undefined, undefined, {});
+	check("generic run_start starts", res.details?.ok === true, JSON.stringify(res.details));
+	let gw = 0; while (fake.messages.length === 0 && gw < 10000) { await sleep(100); gw += 100; }
+	check("generic run_start notifies exactly once", fake.messages.length === 1, `got ${fake.messages.length} after ${gw}ms`);
+	const bad = await fake.tools.get("run_start").execute("g-2", { argv: [], timeoutMs: 1000 }, undefined, undefined, {});
+	check("generic run_start rejects empty argv", bad.details?.ok === false, JSON.stringify(bad.details));
+	const bad2 = await fake.tools.get("run_start").execute("g-3", { argv: ["", "x"], timeoutMs: 1000 }, undefined, undefined, {});
+	check("generic run_start rejects empty executable", bad2.details?.ok === false, JSON.stringify(bad2.details));
+	const statusRes = await fake.tools.get("run_status").execute("g-4", {}, undefined, undefined, {});
+	check("run_status lists runs", statusRes.details?.runs != null && Object.keys(statusRes.details.runs).length >= 1, JSON.stringify(statusRes.details));
+	for (const fn of fake.handlers.get("session_shutdown") ?? []) await fn({}, {});
+}
 
 // shutdown terminates active supervisors (slow stub still running)
 const slowStub = path.join(tmp, "slow-judge.sh");

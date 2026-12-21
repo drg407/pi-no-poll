@@ -91,6 +91,53 @@ export function createJudgeNotify(pi: ExtensionAPI, deps: Partial<LaunchDeps> = 
 		timers.set(runId, timer);
 	};
 
+	// Shared launch core: register the run, spawn the supervisor with the
+	// given argv as data (execve, no shell), arm the watchdog. Returns the
+	// tool result; callers resolve the argv (judge preset or raw command).
+	const startRun = (argv: string[], timeoutMs: number): { content: [{ type: "text"; text: string }]; details: Record<string, unknown> } => {
+		if (!coordinator) {
+			return { content: [{ type: "text", text: "pi-no-poll not started (no session_start)" }], details: { ok: false } };
+		}
+		const runId = `run-${crypto.randomBytes(4).toString("hex")}`;
+		const nonce = crypto.randomBytes(12).toString("hex");
+		const outputPath = path.join(outputsDir, `${runId}.final.out`); // supervisor publishes the snapshot here
+		const startedAtMs = Date.now();
+		if (!registry.register({ runId, nonce, outputPath, timeoutMs, startedAtMs })) {
+			return { content: [{ type: "text", text: `run registration failed for ${runId}` }], details: { ok: false } };
+		}
+		let child: ChildProcess;
+		try {
+			child = spawn("python3", [
+				supervisorPath,
+				"--run-id", runId,
+				"--nonce", nonce,
+				"--sentinel-dir", sentinelDir,
+				"--timeout", String(timeoutMs / 1000),
+				"--output", outputPath,
+				"--err", `${outputPath}.err`,
+				"--", ...argv,
+			], { stdio: ["ignore", "pipe", "pipe"] });
+		} catch (err) {
+			registry.abortLaunch(runId);
+			return { content: [{ type: "text", text: `run launch failed (sync spawn): ${err instanceof Error ? err.message : String(err)}` }], details: { ok: false } };
+		}
+		children.set(runId, child);
+		const onTermination = (classification: FailureClassification) => {
+			timers.get(runId) && (clearTimeout(timers.get(runId)!), timers.delete(runId));
+			void coordinator?.onChildExit(runId, classification);
+		};
+		child.on("error", () => onTermination("launch_error"));
+		child.on("exit", (code, signal) => {
+			children.delete(runId);
+			onTermination(signal !== null ? "supervisor_killed" : code !== 0 ? "supervisor_exit_error" : "supervisor_exit_no_sentinel");
+		});
+		armWatchdog(runId, startedAtMs, timeoutMs);
+		return {
+			content: [{ type: "text", text: `run ${runId} started (${argv[0]}); notification will arrive when it finishes. Do not poll.` }],
+			details: { ok: true, runId, outputPath },
+		};
+	};
+
 	pi.on("session_start", async () => {
 		registry = new Registry();
 		children.clear();
@@ -143,7 +190,7 @@ export function createJudgeNotify(pi: ExtensionAPI, deps: Partial<LaunchDeps> = 
 	pi.registerTool({
 		name: "judge_run_start",
 		label: "Start supervised judge run",
-		description: "Launch an agy or codex judge through pi-no-poll-supervise.py. Returns immediately; the run notifies via a sentinel when it finishes. Do not poll.",
+		description: "Preset launcher: run an agy or codex judge on a prompt file through pi-no-poll-supervise.py. Returns immediately; notifies via sentinel when it finishes. Do not poll. For non-judge commands use run_start.",
 		parameters: Type.Object({
 			judge: Type.Union([Type.Literal("agy"), Type.Literal("codex")]),
 			promptFile: Type.String({ description: "Absolute path to a regular file containing the judge prompt" }),
@@ -154,61 +201,40 @@ export function createJudgeNotify(pi: ExtensionAPI, deps: Partial<LaunchDeps> = 
 			if (!isValidTimeoutMs(timeoutMs)) {
 				return { content: [{ type: "text", text: `invalid timeoutMs: ${timeoutMs} (must be 1..86400000 ms)` }], details: { ok: false } };
 			}
-			if (!coordinator) {
-				return { content: [{ type: "text", text: "pi-no-poll not started (no session_start)" }], details: { ok: false } };
-			}
-			const runId = `run-${crypto.randomBytes(4).toString("hex")}`;
-			const nonce = crypto.randomBytes(12).toString("hex");
-			const outputPath = path.join(outputsDir, `${runId}.final.out`); // supervisor publishes the snapshot here
-			const startedAtMs = Date.now();
-			if (!registry.register({ runId, nonce, outputPath, timeoutMs, startedAtMs })) {
-				return { content: [{ type: "text", text: `run registration failed for ${runId}` }], details: { ok: false } };
-			}
 			let prompt: string;
 			try {
 				prompt = await readPromptFile(promptFile);
 			} catch (err) {
-				registry.abortLaunch(runId);
 				return { content: [{ type: "text", text: `promptFile unreadable: ${err instanceof Error ? err.message : String(err)}` }], details: { ok: false } };
 			}
-			let child: ChildProcess;
-			try {
-				child = spawn("python3", [
-					supervisorPath,
-					"--run-id", runId,
-					"--nonce", nonce,
-					"--sentinel-dir", sentinelDir,
-					"--timeout", String(timeoutMs / 1000),
-					"--output", outputPath,
-					"--err", `${outputPath}.err`,
-					"--", ...buildJudgeArgv(judge, prompt, timeoutMs),
-				], { stdio: ["ignore", "pipe", "pipe"] });
-			} catch (err) {
-				registry.abortLaunch(runId);
-				return { content: [{ type: "text", text: `judge launch failed (sync spawn): ${err instanceof Error ? err.message : String(err)}` }], details: { ok: false } };
-			}
-			children.set(runId, child);
-			const onTermination = (classification: FailureClassification) => {
-				timers.get(runId) && (clearTimeout(timers.get(runId)!), timers.delete(runId));
-				void coordinator?.onChildExit(runId, classification);
-			};
-			child.on("error", () => onTermination("launch_error"));
-			child.on("exit", (code, signal) => {
-				children.delete(runId);
-				onTermination(signal !== null ? "supervisor_killed" : code !== 0 ? "supervisor_exit_error" : "supervisor_exit_no_sentinel");
-			});
-			armWatchdog(runId, startedAtMs, timeoutMs);
-			return {
-				content: [{ type: "text", text: `judge run ${runId} started (${judge}); notification will arrive when it finishes. Do not poll.` }],
-				details: { ok: true, runId, outputPath },
-			};
+			return startRun(buildJudgeArgv(judge, prompt, timeoutMs), timeoutMs);
 		},
 	});
 
 	pi.registerTool({
-		name: "judge_run_status",
-		label: "Judge run status",
-		description: "List retained outcomes for judge runs this session (including undelivered ones).",
+		name: "run_start",
+		label: "Start supervised run",
+		description: "Run any external command through pi-no-poll-supervise.py. argv is passed as data (execve, no shell); the run notifies via sentinel when it finishes. Do not poll.",
+		parameters: Type.Object({
+			argv: Type.Array(Type.String(), { description: "Full argv, argv[0] is the executable (e.g. ['npm', 'test'] or ['/path/to/script.sh'])" }),
+			timeoutMs: Type.Number({ description: "Timeout in milliseconds (1..86400000)" }),
+		}),
+		async execute(_toolCallId, params, _signal, _onUpdate, _ctx) {
+			const { argv, timeoutMs } = params as { argv: unknown; timeoutMs: number };
+			if (!Array.isArray(argv) || argv.length === 0 || argv.some((a) => typeof a !== "string") || (argv[0] as string).length === 0) {
+				return { content: [{ type: "text", text: "invalid argv: must be a non-empty array of strings with a non-empty argv[0]" }], details: { ok: false } };
+			}
+			if (!isValidTimeoutMs(timeoutMs)) {
+				return { content: [{ type: "text", text: `invalid timeoutMs: ${timeoutMs} (must be 1..86400000 ms)` }], details: { ok: false } };
+			}
+			return startRun(argv as string[], timeoutMs);
+		},
+	});
+
+	pi.registerTool({
+		name: "run_status",
+		label: "Run status",
+		description: "List retained outcomes for supervised runs this session (including undelivered ones).",
 		parameters: Type.Object({}),
 		async execute() {
 			const runs: Record<string, unknown> = {};

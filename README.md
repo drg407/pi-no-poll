@@ -23,8 +23,9 @@ Judges are the first use case, not the only one. The primitive is:
 
 | Tool | Purpose |
 |---|---|
-| `judge_run_start` | Launch an `agy` or `codex` judge on a prompt file. Returns immediately; notifies on completion. |
-| `judge_run_status` | Check a run's state and retained terminal outcome (reason / exit code). |
+| `run_start` | Run any external command (`argv` passed as data, no shell). Returns immediately; notifies on completion. |
+| `judge_run_start` | Preset launcher: an `agy` or `codex` judge on a prompt file. Built on `run_start`. |
+| `run_status` | List retained outcomes for runs this session (including undelivered ones). |
 
 ## How it works
 
@@ -53,7 +54,7 @@ Anything you'd otherwise poll for:
 The built-in launchers cover judges today. Adding a launcher is a small
 argv builder in `defaultBuildJudgeArgv` (the judge name is the dispatch
 key); the supervisor, sentinel, and notification machinery are
-launcher-agnostic.
+launcher-agnostic. For anything else, `run_start` takes raw argv directly.
 
 ## Development
 
