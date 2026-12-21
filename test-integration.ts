@@ -36,7 +36,7 @@ await fs.promises.writeFile(promptFile, "review this please");
 const beforeTmp = new Set(fs.readdirSync(os.tmpdir()).filter((n) => n.startsWith("pi-no-poll-")));
 const fake = makeFakePi();
 createJudgeNotify(fake.pi, {
-	supervisorPath: path.join(path.dirname(fileURLToPath(import.meta.url)), "scripts", "pi-no-poll-supervise.py"),
+	supervisorArgv: ["node", "--experimental-strip-types", path.join(path.dirname(fileURLToPath(import.meta.url)), "scripts", "pi-no-poll-supervise.ts")],
 	buildJudgeArgv: () => [stub],
 });
 for (const fn of fake.handlers.get("session_start") ?? []) await fn({}, {});
@@ -70,7 +70,7 @@ check("no extra notification after rejected launch", fake.messages.length === 1)
 // generic run_start: raw argv through the supervisor, no prompt file
 {
 	const fake = makeFakePi();
-	createJudgeNotify(fake.pi, { supervisorPath: path.join(path.dirname(fileURLToPath(import.meta.url)), "scripts", "pi-no-poll-supervise.py") });
+	createJudgeNotify(fake.pi, { supervisorArgv: ["node", "--experimental-strip-types", path.join(path.dirname(fileURLToPath(import.meta.url)), "scripts", "pi-no-poll-supervise.ts")] });
 	for (const fn of fake.handlers.get("session_start") ?? []) await fn({}, {});
 	const res = await fake.tools.get("run_start").execute("g-1", { argv: [stub], timeoutMs: 30000 }, undefined, undefined, {});
 	check("generic run_start starts", res.details?.ok === true, JSON.stringify(res.details));
@@ -91,7 +91,7 @@ await fs.promises.writeFile(slowStub, "#!/bin/sh\nsleep 30\nexit 0\n");
 await fs.promises.chmod(slowStub, 0o755);
 const slowFake = makeFakePi();
 createJudgeNotify(slowFake.pi, {
-	supervisorPath: path.join(path.dirname(fileURLToPath(import.meta.url)), "scripts", "pi-no-poll-supervise.py"),
+	supervisorArgv: ["node", "--experimental-strip-types", path.join(path.dirname(fileURLToPath(import.meta.url)), "scripts", "pi-no-poll-supervise.ts")],
 	buildJudgeArgv: () => [slowStub],
 });
 for (const fn of slowFake.handlers.get("session_start") ?? []) await fn({}, {});
@@ -101,7 +101,7 @@ const slowId = slowRes.details.runId as string;
 for (const fn of slowFake.handlers.get("session_shutdown") ?? []) await fn({}, {});
 await sleep(300);
 const { execSync } = await import("node:child_process");
-const stillAlive = (() => { try { execSync(`pgrep -f "pi-no-poll-supervise.py.*--run-id ${slowId}"`); return true; } catch { return false; } })();
+const stillAlive = (() => { try { execSync(`pgrep -f "pi-no-poll-supervise.ts.*--run-id ${slowId}"`); return true; } catch { return false; } })();
 check("shutdown kills active supervisor", !stillAlive, `supervisor for ${slowId} still running`);
 
 for (const fn of fake.handlers.get("session_shutdown") ?? []) await fn({}, {});

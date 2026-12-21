@@ -7,7 +7,7 @@
     "test": "node --experimental-strip-types test.ts",
     "test:integration": "node --experimental-strip-types test-integration.ts",
     "typecheck": "tsc --noEmit",
-    "test:supervisor": "python3 scripts/pi-no-poll-supervise.selftest.py"
+    "test:supervisor": "node --experimental-strip-types scripts/pi-no-poll-supervise.selftest.ts"
   },
   "devDependencies": {
     "typescript": "7.1.2"

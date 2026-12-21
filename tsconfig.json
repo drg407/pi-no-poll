@@ -18,6 +18,8 @@
     "index.ts",
     "core.ts",
     "test.ts",
-    "test-integration.ts"
+    "test-integration.ts",
+    "scripts/pi-no-poll-supervise.ts",
+    "scripts/pi-no-poll-supervise.selftest.ts"
   ]
 }

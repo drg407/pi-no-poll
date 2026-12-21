@@ -14,10 +14,10 @@ import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { Registry, Coordinator, isValidTimeoutMs, type FailureClassification } from "./core.ts";
 
 const GRACE_MS = 30_000;
-const SUPERVISOR_DEFAULT = path.join(path.dirname(fileURLToPath(import.meta.url)), "scripts", "pi-no-poll-supervise.py");
+const SUPERVISOR_DEFAULT = ["node", "--experimental-strip-types", path.join(path.dirname(fileURLToPath(import.meta.url)), "scripts", "pi-no-poll-supervise.ts")];
 
 export interface LaunchDeps {
-	supervisorPath: string;
+	supervisorArgv: string[];
 	// Build the judge argv from the (already read) prompt. Real judges only;
 	// tests inject a stub builder.
 	buildJudgeArgv: (judge: "agy" | "codex", prompt: string, timeoutMs: number) => string[];
@@ -52,7 +52,7 @@ async function readPromptFile(promptFile: string): Promise<string> {
 }
 
 export function createJudgeNotify(pi: ExtensionAPI, deps: Partial<LaunchDeps> = {}): void {
-	const supervisorPath = deps.supervisorPath ?? SUPERVISOR_DEFAULT;
+	const supervisorArgv = deps.supervisorArgv ?? SUPERVISOR_DEFAULT;
 	const buildJudgeArgv = deps.buildJudgeArgv ?? defaultBuildJudgeArgv;
 
 	let registry = new Registry();
@@ -107,8 +107,8 @@ export function createJudgeNotify(pi: ExtensionAPI, deps: Partial<LaunchDeps> = 
 		}
 		let child: ChildProcess;
 		try {
-			child = spawn("python3", [
-				supervisorPath,
+			child = spawn(supervisorArgv[0], [
+				...supervisorArgv.slice(1),
 				"--run-id", runId,
 				"--nonce", nonce,
 				"--sentinel-dir", sentinelDir,
@@ -190,7 +190,7 @@ export function createJudgeNotify(pi: ExtensionAPI, deps: Partial<LaunchDeps> = 
 	pi.registerTool({
 		name: "judge_run_start",
 		label: "Start supervised judge run",
-		description: "Preset launcher: run an agy or codex judge on a prompt file through pi-no-poll-supervise.py. Returns immediately; notifies via sentinel when it finishes. Do not poll. For non-judge commands use run_start.",
+		description: "Preset launcher: run an agy or codex judge on a prompt file through pi-no-poll-supervise.ts. Returns immediately; notifies via sentinel when it finishes. Do not poll. For non-judge commands use run_start.",
 		parameters: Type.Object({
 			judge: Type.Union([Type.Literal("agy"), Type.Literal("codex")]),
 			promptFile: Type.String({ description: "Absolute path to a regular file containing the judge prompt" }),
@@ -214,7 +214,7 @@ export function createJudgeNotify(pi: ExtensionAPI, deps: Partial<LaunchDeps> = 
 	pi.registerTool({
 		name: "run_start",
 		label: "Start supervised run",
-		description: "Run any external command through pi-no-poll-supervise.py. argv is passed as data (execve, no shell); the run notifies via sentinel when it finishes. Do not poll.",
+		description: "Run any external command through pi-no-poll-supervise.ts. argv is passed as data (execve, no shell); the run notifies via sentinel when it finishes. Do not poll.",
 		parameters: Type.Object({
 			argv: Type.Array(Type.String(), { description: "Full argv, argv[0] is the executable (e.g. ['npm', 'test'] or ['/path/to/script.sh'])" }),
 			timeoutMs: Type.Number({ description: "Timeout in milliseconds (1..86400000)" }),
