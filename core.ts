@@ -127,6 +127,7 @@ export function buildNotification(run: NotificationRun): string {
 }
 
 export const MAX_TIMEOUT_MS = 24 * 3600 * 1000; // Node clamps setTimeout > 2^31-1 ms to ~1ms
+export const RECOVERY_DELAY_MS = 30_000; // gap between bounded redelivery attempts
 
 export function isValidTimeoutMs(timeoutMs: number): boolean {
 	return Number.isFinite(timeoutMs) && timeoutMs > 0 && timeoutMs <= MAX_TIMEOUT_MS;
@@ -145,7 +146,15 @@ export interface RunRecord {
 	state: "active" | "delivering" | "consumed" | "undelivered";
 	outcome?: { reason: "completed" | "timeout" | "failed"; exitCode: number; classification?: FailureClassification; error?: string; at?: number };
 	processStatus?: string;
+	deliveryAttempts?: number;
+	// Exact message of the last failed delivery, retained for bounded
+	// redelivery (recovery) so a lost notification wakes the parent.
+	pendingMessage?: string;
 }
+
+// Total delivery attempts per run (initial + recovery redeliveries).
+// A lost notification must wake the parent eventually, not wait forever.
+export const MAX_DELIVERY_ATTEMPTS = 3;
 
 export class Registry {
 	#runs = new Map<string, RunRecord>();
@@ -186,6 +195,14 @@ export class Registry {
 		if (!r || r.state !== "delivering") return false;
 		r.state = "undelivered";
 		r.outcome = outcome;
+		return true;
+	}
+
+	// Recovery only: undelivered -> delivering for one bounded redelivery.
+	reclaimForRecovery(runId: string): boolean {
+		const r = this.#runs.get(runId);
+		if (!r || r.state !== "undelivered") return false;
+		r.state = "delivering";
 		return true;
 	}
 
@@ -241,6 +258,7 @@ export class Coordinator {
 	#validations = new Map<string, Promise<ParsedSentinel | null>>();
 	#shutdown = false;
 	#inFlight = new Set<Promise<unknown>>();
+	#recoveryTimers = new Set<unknown>();
 
 	constructor(deps: CoordinatorDeps) {
 		this.#deps = deps;
@@ -266,17 +284,40 @@ export class Coordinator {
 	// retry would wake the agent twice. On failure the run is marked
 	// undelivered (outcome retained, discoverable via run_status).
 	async #deliver(runId: string, msg: string, outcome: { reason: "completed" | "timeout" | "failed"; exitCode: number; classification?: FailureClassification }): Promise<void> {
+		const rec = this.#deps.registry.get(runId);
+		if (!rec) return;
+		rec.deliveryAttempts = (rec.deliveryAttempts ?? 0) + 1;
+		rec.pendingMessage = msg;
 		if (this.#shutdown) {
 			this.#deps.registry.markUndelivered(runId, { error: "shutdown before delivery", reason: outcome.reason, exitCode: outcome.exitCode, classification: outcome.classification, at: this.#deps.now() });
 			return;
 		}
 		try {
 			await this.#deps.send(msg);
+			rec.pendingMessage = undefined;
 			this.#deps.registry.markConsumed(runId, outcome);
 			try { await this.#deps.unlink(runId); } catch { /* orphaned file cleaned at shutdown */ }
 		} catch (err) {
 			this.#deps.registry.markUndelivered(runId, { error: err instanceof Error ? err.message : String(err), reason: outcome.reason, exitCode: outcome.exitCode, classification: outcome.classification, at: this.#deps.now() });
 			try { await this.#deps.unlink(runId); } catch { /* best effort */ }
+		}
+	}
+
+	// Bounded redelivery for a run whose notification was lost: if the
+	// first send failed (state undelivered) and attempts remain, re-send
+	// the SAME message. The parent dedups by runId, so a duplicate wake
+	// is harmless; an undelivered run must not wait forever.
+	async onRecovery(runId: string): Promise<void> {
+		if (this.#shutdown) return;
+		const rec = this.#deps.registry.get(runId);
+		if (!rec || rec.state !== "undelivered" || !rec.outcome || !rec.pendingMessage) return;
+		if ((rec.deliveryAttempts ?? 0) >= MAX_DELIVERY_ATTEMPTS) return;
+		if (!this.#deps.registry.reclaimForRecovery(runId)) return;
+		await this.#track(this.#deliver(runId, rec.pendingMessage, { reason: rec.outcome.reason, exitCode: rec.outcome.exitCode, classification: rec.outcome.classification }));
+		const after = this.#deps.registry.get(runId);
+		if (after?.state === "undelivered" && (after.deliveryAttempts ?? 0) < MAX_DELIVERY_ATTEMPTS && !this.#shutdown) {
+			const h = this.#deps.setTimer(() => { this.#recoveryTimers.delete(h); void this.onRecovery(runId); }, RECOVERY_DELAY_MS);
+			this.#recoveryTimers.add(h);
 		}
 	}
 

@@ -236,5 +236,53 @@ check("isValidTimeoutMs rejects 0/negative/NaN/Infinity", !core.isValidTimeoutMs
 	const cx = core2.defaultBuildJudgeArgv("codex", "-leading-hyphen prompt", 60000);
 	check("codex: prompt bound after -- as single element", cx[cx.length - 2] === "--" && cx[cx.length - 1] === "-leading-hyphen prompt", JSON.stringify(cx));
 }
+
+// --- Recovery: undelivered runs get a bounded redelivery (lost-notification fix) ---
+{
+	const f = fakeDeps(); registerOne(f);
+	let attempts = 0;
+	f.deps.send = async (msg: string) => { attempts++; if (attempts === 1) throw new Error("boom"); f.sent.push(msg); };
+	const c = new core.Coordinator(f.deps);
+	f.sentinels.set("r1", mkSentinel("r1", "n1"));
+	const p = c.onWatchEvent("r1");
+	await new Promise((r) => setImmediate(r)); await new Promise((r) => setImmediate(r));
+	await p;
+	check("recovery setup: first send failure -> undelivered", f.reg.get("r1")?.state === "undelivered" && attempts === 1);
+	await c.onRecovery("r1");
+	check("recovery redelivers same message once", attempts === 2 && f.sent.length === 1 && f.sent[0].includes("r1"));
+	check("recovery success consumes run", f.reg.get("r1")?.state === "consumed");
+	await c.onRecovery("r1");
+	check("recovery after consumed is no-op", attempts === 2);
+}
+{
+	const f = fakeDeps(); registerOne(f);
+	let attempts = 0;
+	f.deps.send = async () => { attempts++; throw new Error("always boom"); };
+	const c = new core.Coordinator(f.deps);
+	f.sentinels.set("r1", mkSentinel("r1", "n1"));
+	await c.onWatchEvent("r1");
+	await c.onRecovery("r1");
+	await c.onRecovery("r1");
+	await c.onRecovery("r1");
+	await c.onRecovery("r1");
+	check("recovery caps total delivery attempts at 3", attempts === 3 && f.reg.get("r1")?.state === "undelivered");
+}
+{
+	const f = fakeDeps(); registerOne(f);
+	const c = new core.Coordinator(f.deps);
+	await c.onRecovery("r1");
+	check("recovery on active run is no-op", f.reg.isActive("r1") && f.sent.length === 0);
+	await c.onRecovery("nope");
+	check("recovery on unknown run is no-op", f.sent.length === 0);
+}
+{
+	const reg = new core.Registry();
+	reg.register({ runId: "r5", nonce: "n5", outputPath: "/o/r5.out", timeoutMs: 1000, startedAtMs: 0 });
+	check("reclaim from active fails", !reg.reclaimForRecovery("r5"));
+	reg.claimForDelivery("r5");
+	reg.markUndelivered("r5", { error: "boom", reason: "completed", exitCode: 0, at: 1 });
+	check("reclaim from undelivered ok", reg.reclaimForRecovery("r5"));
+	check("reclaim twice fails", !reg.reclaimForRecovery("r5"));
+}
 console.log(`\n${pass} passed, ${fail} failed`);
 if (fail > 0) process.exit(1);

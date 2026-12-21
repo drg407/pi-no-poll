@@ -11,7 +11,7 @@ import { spawn, type ChildProcess } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { Type } from "typebox";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
-import { Registry, Coordinator, isValidTimeoutMs, watchdogDeadline, type FailureClassification } from "./core.ts";
+import { Registry, Coordinator, isValidTimeoutMs, watchdogDeadline, RECOVERY_DELAY_MS, type FailureClassification } from "./core.ts";
 
 const GRACE_MS = 30_000;
 const SUPERVISOR_DEFAULT = ["node", "--experimental-strip-types", path.join(path.dirname(fileURLToPath(import.meta.url)), "scripts", "pi-no-poll-supervise.ts")];
@@ -93,6 +93,14 @@ export function createJudgeNotify(pi: ExtensionAPI, deps: Partial<LaunchDeps> = 
 		}, Math.max(0, deadline - Date.now()));
 		timer.unref?.();
 		timers.set(runId, timer);
+		// Recovery check after the deadline: if delivery failed (undelivered),
+		// onRecovery redelivers with a bounded attempt cap. If the run is
+		// active/consumed this is a no-op.
+		const recovery = setTimeout(() => {
+			void coordinator?.onRecovery(runId);
+		}, Math.max(0, deadline + RECOVERY_DELAY_MS - Date.now()));
+		recovery.unref?.();
+		timers.set(`recovery:${runId}`, recovery);
 	};
 
 	// Shared launch core: register the run, spawn the supervisor with the
@@ -135,11 +143,16 @@ export function createJudgeNotify(pi: ExtensionAPI, deps: Partial<LaunchDeps> = 
 		child.on("error", () => onTermination("launch_error"));
 		child.on("exit", (code, signal) => {
 			children.delete(runId);
+			const rec = timers.get(`recovery:${runId}`);
+			if (rec) { clearTimeout(rec); timers.delete(`recovery:${runId}`); }
 			onTermination(signal !== null ? "supervisor_killed" : code !== 0 ? "supervisor_exit_error" : "supervisor_exit_no_sentinel");
 		});
 		armWatchdog(runId, startedAtMs, timeoutMs);
 		return {
-			content: [{ type: "text", text: `run ${runId} started (${argv[0]}); notification will arrive when it finishes. Do not poll.` }],
+			// ok/runId/outputPath in the text too: the model-visible tool
+			// result may drop `details`, and the parent needs them to
+			// match the wakeup without a details channel.
+			content: [{ type: "text", text: `ok=true runId=${runId} outputPath=${outputPath}; run started (${argv[0]}); notification will arrive when it finishes. Do not poll.` }],
 			details: { ok: true, runId, outputPath },
 		};
 	};

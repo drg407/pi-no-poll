@@ -1,14 +1,16 @@
 # VERIFIED — pi-no-poll
 
-Date: 2026-12-21. Model: llamacpp/basalt-glimmer (session driver).
+Date: 2026-12-21 (updated 2026-12-21: recovery redelivery). Model: llamacpp/basalt-glimmer (session driver).
 Repo: https://github.com/drg407/pi-no-poll. All commands run from
 `~/Developer/pi/pi-no-poll` against this tree.
 
 ## Automated gates
 
-- `node --experimental-strip-types test.ts` — 73 passed, 0 failed (parseSentinel
-  hostile inputs, buildNotification, Registry, Coordinator fakes, single-attempt
-  delivery: send failure → undelivered, no retry).
+- `node --experimental-strip-types test.ts` — 86 passed, 0 failed (parseSentinel
+  hostile inputs, buildNotification, Registry, Coordinator fakes, delivery
+  recovery: first send failure → undelivered → bounded redelivery of the same
+  message, capped at 3 total attempts; recovery is a no-op on active/consumed/
+  unknown runs).
 - `node --experimental-strip-types test-integration.ts` — 24 passed, 0 failed
   (production judge_run_start / run_start / shell_start handlers → real TS
   supervisor → stub judge → exactly one templated notification; symlink
@@ -28,9 +30,13 @@ Repo: https://github.com/drg407/pi-no-poll. All commands run from
 
 ## Delivery semantics
 
-- Exactly one send attempt per claim. `pi.sendMessage` enqueue semantics are
-  unverified, so a rejection may follow an already-enqueued message; the run is
-  marked undelivered (outcome retained in `run_status`) instead of retried.
+- One send attempt per claim; a lost notification (send failure → undelivered,
+  outcome retained in `run_status`) is recovered by a bounded redelivery of the
+  same message (max 3 total attempts, 30 s apart, armed at deadline + 30 s).
+  `pi.sendMessage` enqueue semantics are unverified, so a rejection may follow
+  an already-enqueued message; the parent dedups by runId, making a duplicate
+  wake harmless. Launch results carry `ok=true runId=… outputPath=…` in the
+  model-visible content text, not only in `details`.
 - Supervisor exit 0 means only "sentinel published", never "verdict valid".
 
 ## Known limits (documented in PLAN-judge-notify.md v4)
