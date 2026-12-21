@@ -11,7 +11,7 @@ import { spawn, type ChildProcess } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { Type } from "typebox";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
-import { Registry, Coordinator, isValidTimeoutMs, type FailureClassification } from "./core.ts";
+import { Registry, Coordinator, isValidTimeoutMs, watchdogDeadline, type FailureClassification } from "./core.ts";
 
 const GRACE_MS = 30_000;
 const SUPERVISOR_DEFAULT = ["node", "--experimental-strip-types", path.join(path.dirname(fileURLToPath(import.meta.url)), "scripts", "pi-no-poll-supervise.ts")];
@@ -23,7 +23,7 @@ export interface LaunchDeps {
 	buildJudgeArgv: (judge: "agy" | "codex", prompt: string, timeoutMs: number) => string[];
 }
 
-function defaultBuildJudgeArgv(judge: "agy" | "codex", prompt: string, timeoutMs: number): string[] {
+export function defaultBuildJudgeArgv(judge: "agy" | "codex", prompt: string, timeoutMs: number): string[] {
 	// `--` binds the prompt as a positional, so option-looking prompt text
 	// cannot reach the CLI's option parser.
 	if (judge === "agy") {
@@ -39,10 +39,13 @@ async function readPromptFile(promptFile: string): Promise<string> {
 		const st = await handle.stat();
 		if (!st.isFile()) throw new Error("promptFile is not a regular file");
 		const chunks: Buffer[] = [];
+		let total = 0;
 		for (;;) {
 			const buf = Buffer.alloc(65536);
 			const { bytesRead } = await handle.read(buf, 0, 65536, null);
 			if (bytesRead === 0) break;
+			total += bytesRead;
+			if (total > 1024 * 1024) throw new Error("promptFile exceeds 1 MiB cap");
 			chunks.push(buf.subarray(0, bytesRead));
 		}
 		return Buffer.concat(chunks).toString("utf8");
@@ -83,11 +86,12 @@ export function createJudgeNotify(pi: ExtensionAPI, deps: Partial<LaunchDeps> = 
 	};
 
 	const armWatchdog = (runId: string, startedAtMs: number, timeoutMs: number) => {
-		const deadline = startedAtMs + timeoutMs + GRACE_MS;
+		const deadline = watchdogDeadline(startedAtMs, timeoutMs, GRACE_MS);
 		const timer = setTimeout(() => {
 			timers.delete(runId);
 			void coordinator?.onDeadline(runId);
 		}, Math.max(0, deadline - Date.now()));
+		timer.unref?.();
 		timers.set(runId, timer);
 	};
 
@@ -121,6 +125,8 @@ export function createJudgeNotify(pi: ExtensionAPI, deps: Partial<LaunchDeps> = 
 			registry.abortLaunch(runId);
 			return { content: [{ type: "text", text: `run launch failed (sync spawn): ${err instanceof Error ? err.message : String(err)}` }], details: { ok: false } };
 		}
+		child.stdout?.resume();
+		child.stderr?.resume();
 		children.set(runId, child);
 		const onTermination = (classification: FailureClassification) => {
 			timers.get(runId) && (clearTimeout(timers.get(runId)!), timers.delete(runId));
@@ -139,6 +145,8 @@ export function createJudgeNotify(pi: ExtensionAPI, deps: Partial<LaunchDeps> = 
 	};
 
 	pi.on("session_start", async () => {
+		if (watcher) { try { watcher.close(); } catch { /* already closed */ } watcher = null; }
+		if (rootDir) await fs.promises.rm(rootDir, { recursive: true, force: true }).catch(() => {});
 		registry = new Registry();
 		children.clear();
 		rootDir = await fs.promises.mkdtemp(path.join(os.tmpdir(), "pi-no-poll-"));
@@ -157,7 +165,6 @@ export function createJudgeNotify(pi: ExtensionAPI, deps: Partial<LaunchDeps> = 
 			},
 			now: () => Date.now(),
 			setTimer: (fn, ms) => setTimeout(fn, ms),
-			clearTimer: (h) => clearTimeout(h as NodeJS.Timeout),
 		});
 		watcher = fs.watch(sentinelDir, () => {
 			// Scan, don't trust the event payload: find any .done.json and let

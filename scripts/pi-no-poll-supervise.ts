@@ -136,7 +136,7 @@ async function main(): Promise<number> {
 	if (launchState.error) return fail(`command launch failed: ${launchState.error.message}`);
 	const exitCode = exitState.code ?? (exitState.signal ? -(osConstantsSignals(exitState.signal) ?? 1) : 1);
 
-	const finalOut = path.join(path.dirname(opts.output), `${opts.runId}.final.out`);
+	const finalOut = opts.output; // caller names the snapshot path; publish exactly there
 	if (!publishAtomic(finalOut, Buffer.concat(outChunks))) return 3;
 	const errBytes = Buffer.concat(errChunks);
 	if (errBytes.length > 0) {

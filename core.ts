@@ -143,7 +143,7 @@ export interface RunRecord {
 	timeoutMs: number;
 	startedAtMs: number;
 	state: "active" | "delivering" | "consumed" | "undelivered";
-	outcome?: { reason: "completed" | "timeout"; exitCode: number; error?: string; at?: number };
+	outcome?: { reason: "completed" | "timeout" | "failed"; exitCode: number; classification?: FailureClassification; error?: string; at?: number };
 	processStatus?: string;
 }
 
@@ -173,7 +173,7 @@ export class Registry {
 		return true;
 	}
 
-	markConsumed(runId: string, outcome: { reason: "completed" | "timeout"; exitCode: number }): boolean {
+	markConsumed(runId: string, outcome: { reason: "completed" | "timeout" | "failed"; exitCode: number; classification?: FailureClassification }): boolean {
 		const r = this.#runs.get(runId);
 		if (!r || r.state !== "delivering") return false;
 		r.state = "consumed";
@@ -181,7 +181,7 @@ export class Registry {
 		return true;
 	}
 
-	markUndelivered(runId: string, outcome: { error: string; reason: "completed" | "timeout"; exitCode: number; at: number }): boolean {
+	markUndelivered(runId: string, outcome: { error: string; reason: "completed" | "timeout" | "failed"; exitCode: number; classification?: FailureClassification; at: number }): boolean {
 		const r = this.#runs.get(runId);
 		if (!r || r.state !== "delivering") return false;
 		r.state = "undelivered";
@@ -234,7 +234,6 @@ export interface CoordinatorDeps {
 	unlink: (runId: string) => Promise<void>;
 	now: () => number;
 	setTimer: (fn: () => void, ms: number) => unknown;
-	clearTimer: (h: unknown) => void;
 }
 
 export class Coordinator {
@@ -266,14 +265,17 @@ export class Coordinator {
 	// unverified, so a rejection may follow an already-enqueued message and a
 	// retry would wake the agent twice. On failure the run is marked
 	// undelivered (outcome retained, discoverable via run_status).
-	async #deliver(runId: string, msg: string, outcome: { reason: "completed" | "timeout"; exitCode: number }): Promise<void> {
-		if (this.#shutdown) return;
+	async #deliver(runId: string, msg: string, outcome: { reason: "completed" | "timeout" | "failed"; exitCode: number; classification?: FailureClassification }): Promise<void> {
+		if (this.#shutdown) {
+			this.#deps.registry.markUndelivered(runId, { error: "shutdown before delivery", reason: outcome.reason, exitCode: outcome.exitCode, classification: outcome.classification, at: this.#deps.now() });
+			return;
+		}
 		try {
 			await this.#deps.send(msg);
 			this.#deps.registry.markConsumed(runId, outcome);
 			try { await this.#deps.unlink(runId); } catch { /* orphaned file cleaned at shutdown */ }
 		} catch (err) {
-			this.#deps.registry.markUndelivered(runId, { error: err instanceof Error ? err.message : String(err), reason: outcome.reason, exitCode: outcome.exitCode, at: this.#deps.now() });
+			this.#deps.registry.markUndelivered(runId, { error: err instanceof Error ? err.message : String(err), reason: outcome.reason, exitCode: outcome.exitCode, classification: outcome.classification, at: this.#deps.now() });
 			try { await this.#deps.unlink(runId); } catch { /* best effort */ }
 		}
 	}
@@ -287,7 +289,7 @@ export class Coordinator {
 			if (!parsed) return; // leave active; watchdog/child-exit will decide
 			if (!this.#deps.registry.claimForDelivery(runId)) return;
 			const rec = this.#deps.registry.get(runId)!;
-			await this.#deliver(runId, buildNotification({ runId, outputPath: rec.outputPath, reason: parsed.reason, exitCode: parsed.exit_code }), { reason: parsed.reason, exitCode: parsed.exit_code });
+			await this.#track(this.#deliver(runId, buildNotification({ runId, outputPath: rec.outputPath, reason: parsed.reason, exitCode: parsed.exit_code }), { reason: parsed.reason, exitCode: parsed.exit_code }));
 		} finally {
 			this.#validations.delete(runId);
 		}
@@ -317,10 +319,10 @@ export class Coordinator {
 		const { claimed, parsed } = await this.#claimThenRead(runId);
 		if (!claimed) return; // another handler owns the terminal outcome
 		if (parsed) {
-			await this.#deliver(runId, buildNotification({ runId, outputPath: rec.outputPath, reason: parsed.reason, exitCode: parsed.exit_code }), { reason: parsed.reason, exitCode: parsed.exit_code });
+			await this.#track(this.#deliver(runId, buildNotification({ runId, outputPath: rec.outputPath, reason: parsed.reason, exitCode: parsed.exit_code }), { reason: parsed.reason, exitCode: parsed.exit_code }));
 		} else {
 			// The failed point-read is the cutoff.
-			await this.#deliver(runId, buildDeadlineNotification(runId, rec.outputPath), { reason: "timeout", exitCode: 124 });
+			await this.#track(this.#deliver(runId, buildDeadlineNotification(runId, rec.outputPath), { reason: "timeout", exitCode: 124 }));
 		}
 	}
 
@@ -336,9 +338,9 @@ export class Coordinator {
 		const { claimed, parsed } = await this.#claimThenRead(runId);
 		if (!claimed) return;
 		if (parsed) {
-			await this.#deliver(runId, buildNotification({ runId, outputPath: rec.outputPath, reason: parsed.reason, exitCode: parsed.exit_code }), { reason: parsed.reason, exitCode: parsed.exit_code });
+			await this.#track(this.#deliver(runId, buildNotification({ runId, outputPath: rec.outputPath, reason: parsed.reason, exitCode: parsed.exit_code }), { reason: parsed.reason, exitCode: parsed.exit_code }));
 		} else {
-			await this.#deliver(runId, buildFailureNotification(runId, rec.outputPath, classification), { reason: "timeout", exitCode: 124 });
+			await this.#track(this.#deliver(runId, buildFailureNotification(runId, rec.outputPath, classification), { reason: "failed", exitCode: 1, classification }));
 		}
 	}
 

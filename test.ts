@@ -1,6 +1,7 @@
 // pi-no-poll unit tests. Run: node --experimental-strip-types test.ts
 // Slice 1: parseSentinel. Test literals are independent of implementation constants.
 import * as core from "./core.ts";
+import * as core2 from "./index.ts";
 
 let pass = 0;
 let fail = 0;
@@ -120,7 +121,6 @@ function fakeDeps() {
 		unlink: async (runId: string) => { unlinked.push(runId); sentinels.delete(runId); },
 		now: () => now,
 		setTimer: (fn: () => void, ms: number) => { const id = nextTimer++; timers.set(id, { fn, ms }); return id; },
-		clearTimer: (id: number) => { timers.delete(id); },
 	};
 	return { reg, sentinels, sent, unlinked, deps, timers, setNow: (v: number) => { now = v; }, fireTimers: () => { for (const [id, t] of [...timers]) { timers.delete(id); t.fn(); } } };
 }
@@ -221,5 +221,20 @@ check("isValidTimeoutMs rejects 0/negative/NaN/Infinity", !core.isValidTimeoutMs
 	check("Registry rejects >24h timeout", !reg.register({ runId: "big", nonce: "n", outputPath: "/o/x", timeoutMs: 24 * 3600 * 1000 + 1, startedAtMs: 0 }));
 }
 
+
+// --- deepseek review fixes: M2 failure outcome, M4 argv binding ---
+{
+	const f = fakeDeps(); registerOne(f);
+	const c = new core.Coordinator(f.deps);
+	await c.onChildExit("r1", "launch_error");
+	const o = f.reg.outcome("r1");
+	check("child-exit failure records failed + classification (not timeout/124)", o?.reason === "failed" && o?.classification === "launch_error" && o?.exitCode !== 124, JSON.stringify(o));
+}
+{
+	const agy = core2.defaultBuildJudgeArgv("agy", "-leading-hyphen prompt", 60000);
+	check("agy: prompt is single -p value element", agy[0] === "agy" && agy[1] === "-p" && agy[2] === "-leading-hyphen prompt", JSON.stringify(agy));
+	const cx = core2.defaultBuildJudgeArgv("codex", "-leading-hyphen prompt", 60000);
+	check("codex: prompt bound after -- as single element", cx[cx.length - 2] === "--" && cx[cx.length - 1] === "-leading-hyphen prompt", JSON.stringify(cx));
+}
 console.log(`\n${pass} passed, ${fail} failed`);
 if (fail > 0) process.exit(1);

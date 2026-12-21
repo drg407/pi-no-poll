@@ -30,7 +30,7 @@ function baseArgs(d: string, runId: string, timeout = 10): [string[], string] {
 	const sentinelDir = path.join(d, "sentinels");
 	fs.mkdirSync(sentinelDir, { recursive: true });
 	return [["--run-id", runId, "--nonce", "nonce-1", "--sentinel-dir", sentinelDir,
-		"--timeout", String(timeout), "--output", path.join(d, `${runId}.out`), "--err", path.join(d, `${runId}.err`)], sentinelDir];
+		"--timeout", String(timeout), "--output", path.join(d, `${runId}.final.out`), "--err", path.join(d, `${runId}.err`)], sentinelDir];
 }
 
 function readSentinel(sdir: string, runId: string): Record<string, unknown> | null {
