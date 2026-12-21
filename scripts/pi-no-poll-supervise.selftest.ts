@@ -97,6 +97,34 @@ try {
 	runSup([...argsBig, "--", stubBig]);
 	const finalBig = fs.existsSync(path.join(d, "r-big.final.out")) ? fs.readFileSync(path.join(d, "r-big.final.out")) : Buffer.alloc(0);
 	check("large output captured completely", finalBig.length === 200001, `got ${finalBig.length} bytes`);
+	// timeout group-kill: descendant in the same group must be killed
+	const marker = path.join(d, "descendant-ran.marker");
+	const stubGroup = makeStub(d, "stub-group.sh", `(sleep 1; echo ran > ${marker}) &\nsleep 30\nexit 0\n`);
+	const [argsGroup, sdirGroup] = baseArgs(d, "r-group", 1);
+	runSup([...argsGroup, "--", stubGroup], 15000);
+	await sleep(1500);
+	check("timeout kills descendant in group", !fs.existsSync(marker), "descendant wrote marker after timeout");
+	// delayed write before direct-child exit must be captured
+	const stubDelay = makeStub(d, "stub-delay.sh", "echo first; sleep 0.3; echo second; exit 0\n");
+	const [argsDelay, sdirDelay] = baseArgs(d, "r-delay");
+	runSup([...argsDelay, "--", stubDelay]);
+	const finalDelay = fs.readFileSync(path.join(d, "r-delay.final.out"), "utf8");
+	check("delayed write before exit captured", finalDelay === "first\nsecond\n", JSON.stringify(finalDelay));
+	// signal-killed child preserves negative signal code
+	const stubSig = makeStub(d, "stub-sig.sh", "kill -TERM $$\n");
+	const [argsSig, sdirSig] = baseArgs(d, "r-sig");
+	runSup([...argsSig, "--", stubSig]);
+	const sSig = readSentinel(sdirSig, "r-sig");
+	check("signal kill -> completed/-15", sSig?.exit_code === -15 && sSig?.reason === "completed", JSON.stringify(sSig));
+	// setsid descendant via python3 (macOS has no setsid binary): must have run, yet not contaminate
+	const ssMarker = path.join(d, "setsid-ran.marker");
+	const stubSS2 = makeStub(d, "stub-ss2.sh", `python3 -c "import os,time; os.setsid(); open('${ssMarker}','w').write('ran'); time.sleep(0.3); print('SETSID-LATE', flush=True)" &\nexit 0\n`);
+	const [argsSS2, sdirSS2] = baseArgs(d, "r-ss2");
+	runSup([...argsSS2, "--", stubSS2]);
+	await sleep(700);
+	check("setsid descendant actually ran (marker)", fs.existsSync(ssMarker), "marker missing - test would be vacuous");
+	const finalSS2 = fs.existsSync(path.join(d, "r-ss2.final.out")) ? fs.readFileSync(path.join(d, "r-ss2.final.out"), "utf8") : "<missing>";
+	check("setsid descendant output not in snapshot", !finalSS2.includes("SETSID-LATE"), JSON.stringify(finalSS2));
 	// missing binary -> no sentinel, nonzero
 	const [argsMiss, sdirMiss] = baseArgs(d, "r-missing");
 	const rMiss = runSup([...argsMiss, "--", "/nonexistent/judge-binary"]);

@@ -123,7 +123,7 @@ export interface NotificationRun {
 // Fixed template only. runId and outputPath are extension-generated (never
 // caller- or sentinel-supplied), so no untrusted text can reach a prompt.
 export function buildNotification(run: NotificationRun): string {
-	return `Judge run ${run.runId} ${run.reason} (exit ${run.exitCode}). Inspect and validate ${run.outputPath}.`;
+	return `Run ${run.runId} ${run.reason} (exit ${run.exitCode}). Inspect and validate ${run.outputPath}.`;
 }
 
 export const MAX_TIMEOUT_MS = 24 * 3600 * 1000; // Node clamps setTimeout > 2^31-1 ms to ~1ms
@@ -218,13 +218,13 @@ export class Registry {
 }
 
 export function buildDeadlineNotification(runId: string, outputPath: string): string {
-	return `Judge run ${runId} deadline passed without confirmed publication. Inspect ${outputPath} only after verifying it is complete.`;
+	return `Run ${runId} deadline passed without confirmed publication. Inspect ${outputPath} only after verifying it is complete.`;
 }
 
 export type FailureClassification = "launch_error" | "supervisor_killed" | "supervisor_exit_error" | "supervisor_exit_no_sentinel";
 
 export function buildFailureNotification(runId: string, outputPath: string, classification: FailureClassification): string {
-	return `Judge run ${runId} failed (${classification}). The judge process group may still be running; inspect ${outputPath} only after verifying it is complete.`;
+	return `Run ${runId} failed (${classification}). The process group may still be running; inspect ${outputPath} only after verifying it is complete.`;
 }
 
 export interface CoordinatorDeps {

@@ -36,7 +36,7 @@ Judges are the first use case, not the only one. The primitive is:
 - `core.ts` — pure logic, no I/O: strict sentinel parser, fixed-template
   notification builders, `Registry` state machine, `Coordinator` with
   injected dependencies.
-- `scripts/pi-no-poll-supervise.py` — process-group supervisor: pipe capture
+- `scripts/pi-no-poll-supervise.ts` — process-group supervisor: pipe capture
   frozen at exit observation, group-kill on timeout, atomic `.final.out`
   snapshot, then atomic sentinel. Supervisor exit 0 means only "sentinel
   published", never "verdict valid".

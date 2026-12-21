@@ -14,8 +14,14 @@ import { spawn, type ChildProcess } from "node:child_process";
 import * as crypto from "node:crypto";
 import * as fs from "node:fs";
 import * as path from "node:path";
+import { constants } from "node:os";
 
-const DRAIN_MS = 50; // bounded post-exit drain of already-buffered pipe data
+function osConstantsSignals(signal: NodeJS.Signals): number | undefined {
+	const n = (constants.signals as Record<string, number>)[signal];
+	return n ?? undefined;
+}
+
+const KILL_WAIT_MS = 10_000; // bounded wait after group kill before direct-PID fallback
 
 function fail(msg: string): number {
 	console.error(`pi-no-poll-supervise: ${msg}`);
@@ -46,7 +52,7 @@ function parseArgs(argv: string[]): Options | null {
 	const timeoutRaw = get("--timeout"), output = get("--output"), err = get("--err");
 	if (!runId || !nonce || !sentinelDir || !output || !err) return null;
 	const timeoutSec = Number(timeoutRaw);
-	if (!Number.isFinite(timeoutSec) || timeoutSec <= 0) return null;
+	if (!Number.isFinite(timeoutSec) || timeoutSec <= 0 || timeoutSec > 86_400) return null; // 24h cap, matches isValidTimeoutMs
 	return { runId, nonce, sentinelDir, timeoutSec, output, err, command };
 }
 
@@ -88,34 +94,47 @@ async function main(): Promise<number> {
 
 	const outChunks: Buffer[] = [];
 	const errChunks: Buffer[] = [];
-	child.stdout?.on("data", (c: Buffer) => outChunks.push(c));
-	child.stderr?.on("data", (c: Buffer) => errChunks.push(c));
+	let frozen = false;
+	const onOut = (c: Buffer) => { if (!frozen) outChunks.push(c); };
+	const onErr = (c: Buffer) => { if (!frozen) errChunks.push(c); };
+	child.stdout?.on("data", onOut);
+	child.stderr?.on("data", onErr);
+	// Freeze at exit observation: stop accepting new data, then synchronously
+	// drain only what libuv already buffered (Python's EAGAIN semantics).
+	// Anything arriving after this instant is excluded.
+	const freeze = () => {
+		frozen = true;
+		for (const [stream, chunks] of [[child.stdout, outChunks], [child.stderr, errChunks]] as const) {
+			if (!stream) continue;
+			stream.pause();
+			stream.removeListener("data", stream === child.stdout ? onOut : onErr);
+			let piece: Buffer | null;
+			while ((piece = stream.read()) !== null) chunks.push(piece as Buffer);
+		}
+	};
 
 	let timedOut = false;
 	const launchState: { error: Error | null } = { error: null };
+	const exitState: { code: number | null; signal: NodeJS.Signals | null } = { code: null, signal: null };
 	let timer: NodeJS.Timeout | null = null;
-	const exited = new Promise<number | null>((resolve) => {
-		child.on("error", (e: Error) => { launchState.error = e; resolve(null); });
-		child.on("exit", (code) => resolve(code));
+	const exited = new Promise<void>((resolve) => {
+		child.on("error", (e: Error) => { launchState.error = e; freeze(); resolve(); });
+		child.on("exit", (code, signal) => { exitState.code = code; exitState.signal = signal; freeze(); resolve(); });
 	});
 	timer = setTimeout(() => {
 		timedOut = true;
 		if (typeof child.pid === "number") {
-			try { process.kill(-child.pid, "SIGKILL"); } catch { /* already gone */ }
+			try { process.kill(-child.pid, "SIGKILL"); } catch { /* group already gone */ }
+			// Fallback: if the leader moved groups, the group kill misses
+			// it — direct SIGKILL after a bounded grace period.
+			setTimeout(() => { try { child.kill("SIGKILL"); } catch { /* already gone */ } }, KILL_WAIT_MS);
 		}
 	}, opts.timeoutSec * 1000);
 
-	const exitCode = await exited;
+	await exited;
 	if (timer) clearTimeout(timer);
 	if (launchState.error) return fail(`command launch failed: ${launchState.error.message}`);
-	// Bounded drain of pipe data that was already buffered at exit
-	// observation (descendants still holding the pipe open are excluded).
-	await new Promise((r) => setTimeout(r, DRAIN_MS));
-
-	if (timedOut && typeof child.pid === "number") {
-		// Group kill already issued; wait briefly for the leader to die.
-		try { process.kill(-child.pid, 0); } catch { /* group gone */ }
-	}
+	const exitCode = exitState.code ?? (exitState.signal ? -(osConstantsSignals(exitState.signal) ?? 1) : 1);
 
 	const finalOut = path.join(path.dirname(opts.output), `${opts.runId}.final.out`);
 	if (!publishAtomic(finalOut, Buffer.concat(outChunks))) return 3;

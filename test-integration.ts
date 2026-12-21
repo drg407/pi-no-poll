@@ -85,6 +85,26 @@ check("no extra notification after rejected launch", fake.messages.length === 1)
 	for (const fn of fake.handlers.get("session_shutdown") ?? []) await fn({}, {});
 }
 
+// generic run_start: multi-element argv forwarded verbatim, nonzero exit retained
+{
+	const fake = makeFakePi();
+	createJudgeNotify(fake.pi, { supervisorArgv: ["node", "--experimental-strip-types", path.join(path.dirname(fileURLToPath(import.meta.url)), "scripts", "pi-no-poll-supervise.ts")] });
+	for (const fn of fake.handlers.get("session_start") ?? []) await fn({}, {});
+	const echoStub = path.join(tmp, "echo-argv.sh");
+	await fs.promises.writeFile(echoStub, '#!/bin/sh\nprintf "<%s>" "$@"\nexit 3\n');
+	await fs.promises.chmod(echoStub, 0o755);
+	const res = await fake.tools.get("run_start").execute("m-1", { argv: [echoStub, "--flag", "sp ace", "-x"], timeoutMs: 30000 }, undefined, undefined, {});
+	check("multi-arg run_start starts", res.details?.ok === true, JSON.stringify(res.details));
+	let mw = 0; while (fake.messages.length === 0 && mw < 10000) { await sleep(100); mw += 100; }
+	check("multi-arg run_start notifies once", fake.messages.length === 1, `got ${fake.messages.length}`);
+	const statusRes = await fake.tools.get("run_status").execute("m-2", {}, undefined, undefined, {});
+	const runs = statusRes.details?.runs ?? {};
+	const rec = runs[res.details.runId as string] as any;
+	check("multi-arg output forwarded verbatim", rec?.outputPath && fs.readFileSync(rec.outputPath, "utf8") === "<--flag><sp ace><-x>", rec?.outputPath ? fs.readFileSync(rec.outputPath, "utf8") : "<no outputPath>");
+	check("nonzero exit retained in run_status", rec?.outcome?.exitCode === 3 && rec?.outcome?.reason === "completed", JSON.stringify(rec?.outcome));
+	for (const fn of fake.handlers.get("session_shutdown") ?? []) await fn({}, {});
+}
+
 // shutdown terminates active supervisors (slow stub still running)
 const slowStub = path.join(tmp, "slow-judge.sh");
 await fs.promises.writeFile(slowStub, "#!/bin/sh\nsleep 30\nexit 0\n");
