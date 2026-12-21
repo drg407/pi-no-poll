@@ -232,6 +232,28 @@ export function createJudgeNotify(pi: ExtensionAPI, deps: Partial<LaunchDeps> = 
 	});
 
 	pi.registerTool({
+		name: "shell_start",
+		label: "Start supervised shell command",
+		description: "Run a shell command string through pi-no-poll-supervise.ts (sh -c, raw argv handoff). Returns immediately; notifies via sentinel when it finishes. Do not poll. For argv-style commands use run_start.",
+		promptGuidelines: ["Use shell_start for long-running shell commands (pipes, redirects, && chains) instead of bash, so the turn is not blocked; it notifies when done. Use run_start for argv-style commands."],
+		annotations: { destructiveHint: true, readOnlyHint: false, openWorldHint: true },
+		parameters: Type.Object({
+			command: Type.String({ description: "Shell command string, executed as sh -c <command>" }),
+			timeoutMs: Type.Number({ description: "Timeout in milliseconds (1..86400000)" }),
+		}),
+		async execute(_toolCallId, params, _signal, _onUpdate, _ctx) {
+			const { command, timeoutMs } = params as { command: string; timeoutMs: number };
+			if (typeof command !== "string" || command.trim().length === 0) {
+				return { content: [{ type: "text", text: "invalid command: must be a non-empty string" }], details: { ok: false } };
+			}
+			if (!isValidTimeoutMs(timeoutMs)) {
+				return { content: [{ type: "text", text: `invalid timeoutMs: ${timeoutMs} (must be 1..86400000 ms)` }], details: { ok: false } };
+			}
+			return startRun(["sh", "-c", command], timeoutMs);
+		},
+	});
+
+	pi.registerTool({
 		name: "run_status",
 		label: "Run status",
 		description: "List retained outcomes for supervised runs this session (including undelivered ones).",

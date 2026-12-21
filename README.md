@@ -24,6 +24,7 @@ Judges are the first use case, not the only one. The primitive is:
 | Tool | Purpose |
 |---|---|
 | `run_start` | Run any external command (`argv` passed as data, no shell). Returns immediately; notifies on completion. |
+| `shell_start` | Run a shell command string (`sh -c`, raw argv handoff) through the same supervisor. For long shell one-liners (pipes, `&&`, redirects) so the turn is not blocked. |
 | `judge_run_start` | Preset launcher: an `agy` or `codex` judge on a prompt file. Built on `run_start`. |
 | `run_status` | List retained outcomes for runs this session (including undelivered ones). |
 

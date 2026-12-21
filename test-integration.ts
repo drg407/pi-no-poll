@@ -105,6 +105,25 @@ check("no extra notification after rejected launch", fake.messages.length === 1)
 	for (const fn of fake.handlers.get("session_shutdown") ?? []) await fn({}, {});
 }
 
+// shell_start: sh -c command string through the supervisor, non-blocking
+{
+	const fake = makeFakePi();
+	createJudgeNotify(fake.pi, { supervisorArgv: ["node", "--experimental-strip-types", path.join(path.dirname(fileURLToPath(import.meta.url)), "scripts", "pi-no-poll-supervise.ts")] });
+	for (const fn of fake.handlers.get("session_start") ?? []) await fn({}, {});
+	const t0 = Date.now();
+	const res = await fake.tools.get("shell_start").execute("s-1", { command: "echo alpha | tr a z && echo done", timeoutMs: 30000 }, undefined, undefined, {});
+	const elapsed = Date.now() - t0;
+	check("shell_start returns immediately", elapsed < 2000 && res.details?.ok === true, `${elapsed}ms ${JSON.stringify(res.details)}`);
+	let sw = 0; while (fake.messages.length === 0 && sw < 10000) { await sleep(100); sw += 100; }
+	check("shell_start notifies exactly once", fake.messages.length === 1, `got ${fake.messages.length}`);
+	const statusRes = await fake.tools.get("run_status").execute("s-2", {}, undefined, undefined, {});
+	const rec = (statusRes.details?.runs ?? {})[res.details.runId as string] as any;
+	check("shell_start pipeline output captured", rec?.outputPath && fs.readFileSync(rec.outputPath, "utf8") === "zlphz\ndone\n", rec?.outputPath ? JSON.stringify(fs.readFileSync(rec.outputPath, "utf8")) : "<no outputPath>");
+	const bad = await fake.tools.get("shell_start").execute("s-3", { command: "   ", timeoutMs: 1000 }, undefined, undefined, {});
+	check("shell_start rejects blank command", bad.details?.ok === false, JSON.stringify(bad.details));
+	for (const fn of fake.handlers.get("session_shutdown") ?? []) await fn({}, {});
+}
+
 // shutdown terminates active supervisors (slow stub still running)
 const slowStub = path.join(tmp, "slow-judge.sh");
 await fs.promises.writeFile(slowStub, "#!/bin/sh\nsleep 30\nexit 0\n");
